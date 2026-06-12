@@ -92,6 +92,7 @@ enum MenuBuilder {
         menu.addItem(submenu(find, title: "Find"))
 
         menu.addItem(.separator())
+        menu.addItem(item("Clean Text", NSSelectorFromString("cleanText:"), "k", [.command, .shift]))
         menu.addItem(item("Insert Date & Time", NSSelectorFromString("insertDateTime:"), "d", [.command, .shift]))
         return menu
     }

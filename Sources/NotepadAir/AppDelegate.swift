@@ -3,6 +3,9 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Window persistence is ours (scratch notes + per-note frames), not
+        // AppKit state restoration's — running both double-opens documents.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
         NSApp.setActivationPolicy(.regular)
         NSApp.mainMenu = MenuBuilder.build()
     }
@@ -16,21 +19,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        do {
-            try NSDocumentController.shared.openUntitledDocumentAndDisplay(true)
-            return true
-        } catch {
-            NSLog("NotepadAir: failed to open untitled document: \(error)")
-            return false
+        openStartupWindows()
+        return true
+    }
+
+    // Clicking the Dock icon with no windows open brings the scratch notes
+    // back (or a fresh one), like Notepad always opening ready to type.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            openStartupWindows()
+        }
+        return true
+    }
+
+    // Scratch notes self-persist on a debounce timer; make sure the last
+    // keystrokes hit disk on quit.
+    func applicationWillTerminate(_ notification: Notification) {
+        for case let doc as Document in NSDocumentController.shared.documents {
+            doc.flushScratch()
         }
     }
 
-    // Clicking the Dock icon with no windows open gives you a fresh note,
-    // like Windows Notepad always opening ready to type.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
+    private func openStartupWindows() {
+        if Document.restoreScratchNotes() == 0 {
             _ = try? NSDocumentController.shared.openUntitledDocumentAndDisplay(true)
         }
-        return true
     }
 }

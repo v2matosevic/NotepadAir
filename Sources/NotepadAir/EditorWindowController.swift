@@ -1,20 +1,49 @@
 import AppKit
 
-// The whole point of the app: whatever lands in here is bare text. With
-// isRichText = false, NSTextView reads any pasteboard flavor (RTF, HTML,
-// Word) and keeps only the characters — but prefer the plain-text flavor
-// outright when one exists, so no conversion path can leak styling.
+// The whole point of the app: whatever lands in here is bare text. Every
+// paste is reduced to characters (no fonts/colors/attachments, whatever the
+// pasteboard flavor) and scrubbed of invisible watermark characters.
 final class PlainTextView: NSTextView {
+
     override func paste(_ sender: Any?) {
-        if NSPasteboard.general.availableType(from: [.string]) != nil {
-            pasteAsPlainText(sender)
-        } else {
-            super.paste(sender)  // isRichText=false strips attributes from RTF/HTML-only pastes
+        let pasteboard = NSPasteboard.general
+        var raw = pasteboard.string(forType: .string)
+        if raw == nil,
+           let attributed = pasteboard.readObjects(forClasses: [NSAttributedString.self]) as? [NSAttributedString],
+           let first = attributed.first {
+            raw = first.string  // RTF/HTML-only clipboards: keep the characters, drop the styling
         }
+        guard let text = raw else {
+            super.paste(sender)
+            return
+        }
+        insertText(TextScrubber.scrubInvisibles(text), replacementRange: selectedRange())
+    }
+
+    // Dropping a file opens it as a document instead of splatting its
+    // path/contents into the current note.
+    private func droppedFileURLs(_ info: NSDraggingInfo) -> [URL] {
+        (info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]) ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedFileURLs(sender).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = droppedFileURLs(sender)
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        for url in urls {
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+        }
+        return true
     }
 }
 
-final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation {
+final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation, NSWindowDelegate {
 
     private(set) var textView: NSTextView!
     private let statusLabel = NSTextField(labelWithString: "")
@@ -31,16 +60,63 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         window.minSize = NSSize(width: 320, height: 220)
         window.tabbingMode = .preferred
         window.tabbingIdentifier = "NotepadAirDocument"
-        window.center()
+        // Scratch notes are restored by Document.restoreScratchNotes(), not
+        // by AppKit state restoration — keep the two from double-opening.
+        window.isRestorable = false
 
         self.init(window: window)
-        shouldCascadeWindows = true
+
+        // Remember size/position per note; new notes cascade from center.
+        if let saved = UserDefaults.standard.string(forKey: Self.frameKey(for: document)) {
+            window.setFrame(NSRectFromString(saved), display: false)
+            shouldCascadeWindows = false
+        } else {
+            window.center()
+            shouldCascadeWindows = true
+        }
+        window.delegate = self
 
         buildContent(in: window)
         textView.string = document.content
         applyWrap(wordWrap)
         refreshStatus()
         window.makeFirstResponder(textView)
+    }
+
+    // MARK: - Per-note window frame
+
+    private static func frameKey(for document: Document) -> String {
+        "frame:" + (document.fileURL?.path ?? document.scratchURL?.path ?? "untitled")
+    }
+
+    private func persistFrame() {
+        guard let window, let doc = document as? Document else { return }
+        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.frameKey(for: doc))
+    }
+
+    // Undo must flow through the document's undo manager — that's what marks
+    // a file-backed document edited (and thus what makes ⌘W ask "Save
+    // changes?"). Without this the window invents its own manager and dirty
+    // tracking silently never happens.
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        document?.undoManager
+    }
+
+    func windowDidMove(_ notification: Notification) { persistFrame() }
+    func windowDidEndLiveResize(_ notification: Notification) { persistFrame() }
+
+    func windowWillClose(_ notification: Notification) {
+        persistFrame()
+        (document as? Document)?.flushScratch()
+    }
+
+    // Scratch notes show their first line as the window/tab title.
+    override func windowTitle(forDocumentDisplayName displayName: String) -> String {
+        if let doc = document as? Document, doc.isScratch {
+            let line = doc.firstLineTitle
+            return line.isEmpty ? "Untitled" : line
+        }
+        return displayName
     }
 
     // MARK: - UI assembly
@@ -139,8 +215,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
     // MARK: - NSTextViewDelegate
 
     func textDidChange(_ notification: Notification) {
-        (document as? Document)?.content = textView.string
-        document?.updateChangeCount(.changeDone)
+        (document as? Document)?.noteChanged(text: textView.string)
         refreshStatus()
     }
 
@@ -201,6 +276,16 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
             for case let editor as EditorWindowController in document.windowControllers {
                 editor.textView.font = Prefs.font
             }
+        }
+    }
+
+    @objc func cleanText(_ sender: Any?) {
+        let cleaned = TextScrubber.deepClean(textView.string)
+        guard cleaned != textView.string else { return }
+        let full = NSRange(location: 0, length: (textView.string as NSString).length)
+        if textView.shouldChangeText(in: full, replacementString: cleaned) {
+            textView.replaceCharacters(in: full, with: cleaned)
+            textView.didChangeText()
         }
     }
 
