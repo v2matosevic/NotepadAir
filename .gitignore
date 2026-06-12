@@ -1,0 +1,4 @@
+.build/
+.signing/
+NotepadAir.app/
+.DS_Store
