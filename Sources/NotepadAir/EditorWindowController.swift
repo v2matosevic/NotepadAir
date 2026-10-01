@@ -43,12 +43,14 @@ final class PlainTextView: NSTextView {
     }
 }
 
-final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation, NSWindowDelegate {
+final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation {
 
     private(set) var textView: NSTextView!
     private let statusLabel = NSTextField(labelWithString: "")
+    private let locationButton = NSButton(title: "", target: nil, action: nil)
     private var scrollView: NSScrollView!
     private var wordWrap = Prefs.wordWrap
+    private var noteDocument: Document? { document as? Document }
 
     convenience init(document: Document) {
         let window = NSWindow(
@@ -57,7 +59,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
             backing: .buffered,
             defer: false
         )
-        window.minSize = NSSize(width: 320, height: 220)
+        window.minSize = NSSize(width: 360, height: 220)
+        window.toolbarStyle = .unifiedCompact
         window.tabbingMode = .preferred
         window.tabbingIdentifier = "NotepadAirDocument"
         // Scratch notes are restored by Document.restoreScratchNotes(), not
@@ -77,6 +80,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         window.delegate = self
 
         buildContent(in: window)
+        buildToolbar(in: window)
         textView.string = document.content
         applyWrap(wordWrap)
         refreshStatus()
@@ -119,6 +123,153 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         return displayName
     }
 
+    override func synchronizeWindowTitleWithDocumentName() {
+        super.synchronizeWindowTitleWithDocumentName()
+        refreshDocumentLocation()
+    }
+
+    /// The path stays visible after Save As, Rename, and Move To as well as ⌘S.
+    func refreshDocumentLocation() {
+        guard let doc = document as? Document, let window else { return }
+        if let url = doc.fileURL {
+            let path = (url.path as NSString).abbreviatingWithTildeInPath
+            let folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+            window.subtitle = doc.isDocumentEdited ? "Edited · \(folder)" : folder
+            window.representedURL = url
+            locationButton.title = path
+            locationButton.toolTip = "Show in Finder: \(url.path)"
+            locationButton.setAccessibilityLabel("Show saved note in Finder")
+        } else {
+            window.subtitle = "Scratch note"
+            window.representedURL = nil
+            locationButton.title = "⌘S saves to ~/Notes"
+            locationButton.toolTip = "Save this note with Command+S. Open the Notes folder."
+            locationButton.setAccessibilityLabel("Open Notes folder. Command+S saves this note there.")
+        }
+        window.toolbar?.validateVisibleItems()
+    }
+
+    // MARK: - Native toolbar
+
+    private enum ToolbarID {
+        static let newNote = NSToolbarItem.Identifier("newNote")
+        static let open = NSToolbarItem.Identifier("open")
+        static let save = NSToolbarItem.Identifier("save")
+        static let notes = NSToolbarItem.Identifier("notes")
+        static let reveal = NSToolbarItem.Identifier("reveal")
+        static let find = NSToolbarItem.Identifier("find")
+        static let wrap = NSToolbarItem.Identifier("wrap")
+    }
+
+    private func buildToolbar(in window: NSWindow) {
+        let toolbar = NSToolbar(identifier: "NotepadAirEditor")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = true
+        toolbar.autosavesConfiguration = true
+        window.toolbar = toolbar
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [ToolbarID.newNote, ToolbarID.open, ToolbarID.save, .flexibleSpace,
+         ToolbarID.notes, ToolbarID.reveal, ToolbarID.find]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar) + [ToolbarID.wrap, .space]
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        let symbol: String
+        switch identifier {
+        case ToolbarID.newNote:
+            item.label = "New Note"
+            item.toolTip = "New Note (⌘N)"
+            symbol = "square.and.pencil"
+            item.target = NSDocumentController.shared
+            item.action = #selector(NSDocumentController.newDocument(_:))
+        case ToolbarID.open:
+            item.label = "Open"
+            item.toolTip = "Open a Text File (⌘O)"
+            symbol = "doc"
+            item.target = NSDocumentController.shared
+            item.action = #selector(NSDocumentController.openDocument(_:))
+        case ToolbarID.save:
+            item.label = "Save"
+            symbol = "square.and.arrow.down"
+            item.target = self
+            item.action = #selector(saveCurrentNote(_:))
+        case ToolbarID.notes:
+            item.label = "Notes Folder"
+            item.toolTip = "Open Notes Folder (~/Notes)"
+            symbol = "folder"
+            item.target = NSApp.delegate
+            item.action = #selector(AppDelegate.openNotesFolder(_:))
+        case ToolbarID.reveal:
+            item.label = "Show in Finder"
+            item.toolTip = "Show This Note in Finder"
+            symbol = "doc.text.magnifyingglass"
+            item.target = self
+            item.action = #selector(showInFinder(_:))
+        case ToolbarID.find:
+            item.label = "Find"
+            item.toolTip = "Find (⌘F)"
+            symbol = "magnifyingglass"
+            item.target = self
+            item.action = #selector(findInNote(_:))
+        case ToolbarID.wrap:
+            item.label = "Word Wrap"
+            symbol = "arrow.turn.down.left"
+            item.target = self
+            item.action = #selector(toggleWordWrap(_:))
+        default:
+            return nil
+        }
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.label)
+        item.paletteLabel = item.label
+        return item
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.itemIdentifier {
+        case ToolbarID.reveal:
+            return noteDocument?.fileURL != nil
+        case ToolbarID.save:
+            item.toolTip = noteDocument?.fileURL == nil ? "Save to ~/Notes (⌘S)" : "Save (⌘S)"
+            return noteDocument != nil
+        case ToolbarID.wrap:
+            item.toolTip = "Word Wrap: \(wordWrap ? "On" : "Off") (⌥⌘L)"
+        default:
+            break
+        }
+        return true
+    }
+
+    @objc private func saveCurrentNote(_ sender: Any?) {
+        noteDocument?.save(sender)
+    }
+
+    @objc func showInFinder(_ sender: Any?) {
+        guard let url = noteDocument?.fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func openNoteLocation(_ sender: Any?) {
+        if noteDocument?.fileURL != nil {
+            showInFinder(sender)
+        } else {
+            (NSApp.delegate as? AppDelegate)?.openNotesFolder(sender)
+        }
+    }
+
+    @objc private func findInNote(_ sender: Any?) {
+        let action = NSMenuItem()
+        action.tag = NSTextFinder.Action.showFindInterface.rawValue
+        textView.performTextFinderAction(action)
+    }
+
     // MARK: - UI assembly
 
     private func buildContent(in window: NSWindow) {
@@ -129,6 +280,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        scrollView.backgroundColor = .textBackgroundColor
 
         textView = PlainTextView(frame: NSRect(origin: .zero, size: scrollView.contentSize))
         textView.minSize = NSSize(width: 0, height: 0)
@@ -148,8 +300,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
-        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.textContainerInset = NSSize(width: 16, height: 16)
         textView.font = Prefs.font
+        textView.backgroundColor = .textBackgroundColor
+        textView.textColor = .textColor
+        textView.insertionPointColor = .textColor
+
+        let footer = NSVisualEffectView()
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        footer.material = .headerView
+        footer.blendingMode = .withinWindow
+        footer.state = .followsWindowActiveState
 
         let separator = NSBox()
         separator.boxType = .separator
@@ -159,24 +320,46 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         statusLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+        locationButton.translatesAutoresizingMaskIntoConstraints = false
+        locationButton.isBordered = false
+        locationButton.font = NSFont.systemFont(ofSize: 11)
+        locationButton.contentTintColor = .secondaryLabelColor
+        locationButton.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        locationButton.imagePosition = .imageLeading
+        locationButton.cell?.lineBreakMode = .byTruncatingMiddle
+        locationButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        locationButton.target = self
+        locationButton.action = #selector(openNoteLocation(_:))
 
         root.addSubview(scrollView)
+        root.addSubview(footer)
         root.addSubview(separator)
-        root.addSubview(statusLabel)
+        footer.addSubview(statusLabel)
+        footer.addSubview(locationButton)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: root.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            separator.topAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            footer.topAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 30),
+
+            separator.topAnchor.constraint(equalTo: footer.topAnchor),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
 
-            statusLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 4),
-            statusLabel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4),
-            statusLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
+            statusLabel.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: 12),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: locationButton.leadingAnchor, constant: -12),
+            locationButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            locationButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -12),
+            locationButton.widthAnchor.constraint(lessThanOrEqualTo: footer.widthAnchor, multiplier: 0.48),
         ])
 
         window.contentView = root
@@ -229,6 +412,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         wordWrap.toggle()
         Prefs.wordWrap = wordWrap
         applyWrap(wordWrap)
+        window?.toolbar?.validateVisibleItems()
     }
 
     private func applyWrap(_ wrap: Bool) {
@@ -304,6 +488,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
             menuItem.state = wordWrap ? .on : .off
         case #selector(toggleMonospacedFont(_:)):
             menuItem.state = Prefs.monospaced ? .on : .off
+        case #selector(showInFinder(_:)):
+            return noteDocument?.fileURL != nil
         default:
             break
         }

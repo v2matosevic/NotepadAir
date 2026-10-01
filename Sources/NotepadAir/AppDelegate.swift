@@ -2,6 +2,15 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    @objc func openNotesFolder(_ sender: Any?) {
+        do {
+            try FileManager.default.createDirectory(at: Document.quickSaveDir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(Document.quickSaveDir)
+        } catch {
+            NSApp.presentError(error)
+        }
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Window persistence is ours (scratch notes + per-note frames), not
         // AppKit state restoration's — running both double-opens documents.

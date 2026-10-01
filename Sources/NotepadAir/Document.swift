@@ -103,6 +103,7 @@ final class Document: NSDocument {
     override func updateChangeCount(_ change: NSDocument.ChangeType) {
         if isScratch { return }
         super.updateChangeCount(change)
+        editorController?.refreshDocumentLocation()
     }
 
     var firstLineTitle: String {
@@ -128,7 +129,12 @@ final class Document: NSDocument {
     private func quickSaveToNotes() {
         if let editor = editorController { content = editor.textView.string }
         let fm = FileManager.default
-        try? fm.createDirectory(at: Self.quickSaveDir, withIntermediateDirectories: true)
+        do {
+            try fm.createDirectory(at: Self.quickSaveDir, withIntermediateDirectories: true)
+        } catch {
+            presentError(error)
+            return
+        }
 
         var base = firstLineTitle
             .replacingOccurrences(of: "/", with: "-")
@@ -142,7 +148,9 @@ final class Document: NSDocument {
             url = Self.quickSaveDir.appendingPathComponent("\(base) \(n)").appendingPathExtension("txt")
             n += 1
         }
-        save(to: url, ofType: fileType ?? "public.plain-text", for: .saveAsOperation) { _ in }
+        save(to: url, ofType: fileType ?? "public.plain-text", for: .saveAsOperation) { [weak self] error in
+            if let error { self?.presentError(error) }
+        }
     }
 
     // Quick-save and a manual Save As… both land here; success graduates the
@@ -154,8 +162,8 @@ final class Document: NSDocument {
                 self.isScratch = false
                 if let stale = self.scratchURL { try? FileManager.default.removeItem(at: stale) }
                 self.scratchURL = nil
-                self.windowControllers.forEach { $0.synchronizeWindowTitleWithDocumentName() }
             }
+            self?.windowControllers.forEach { $0.synchronizeWindowTitleWithDocumentName() }
             completionHandler(error)
         }
     }
@@ -176,6 +184,7 @@ final class Document: NSDocument {
         if let editor = editorController {
             editor.textView.string = content
             editor.refreshStatus()
+            editor.synchronizeWindowTitleWithDocumentName()
         }
     }
 

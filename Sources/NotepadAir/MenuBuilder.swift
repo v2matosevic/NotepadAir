@@ -9,6 +9,12 @@ enum MenuBuilder {
         main.addItem(submenu(editMenu(), title: "Edit"))
         main.addItem(submenu(formatMenu(), title: "Format"))
 
+        let view = NSMenu(title: "View")
+        view.addItem(item("Show Toolbar", #selector(NSWindow.toggleToolbarShown(_:)), "t", [.command, .option]))
+        view.addItem(item("Customize Toolbar…", #selector(NSWindow.runToolbarCustomizationPalette(_:))))
+        view.addItem(item("Show Tab Bar", #selector(NSWindow.toggleTabBar(_:))))
+        main.addItem(submenu(view, title: "View"))
+
         let window = windowMenu()
         main.addItem(submenu(window, title: "Window"))
         NSApp.windowsMenu = window
@@ -56,12 +62,17 @@ enum MenuBuilder {
         recent.addItem(item("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)), "", []))
         menu.addItem(submenu(recent, title: "Open Recent"))
 
+        let notes = item("Open Notes Folder", #selector(AppDelegate.openNotesFolder(_:)))
+        notes.target = NSApp.delegate
+        menu.addItem(notes)
+
         menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         menu.addItem(item("Save", #selector(NSDocument.save(_:)), "s"))
         menu.addItem(item("Save As…", NSSelectorFromString("saveDocumentAs:"), "s", [.command, .shift]))
         menu.addItem(item("Rename…", NSSelectorFromString("renameDocument:")))
         menu.addItem(item("Move To…", NSSelectorFromString("moveDocument:")))
+        menu.addItem(item("Show in Finder", #selector(EditorWindowController.showInFinder(_:))))
         menu.addItem(item("Revert to Saved", NSSelectorFromString("revertDocumentToSaved:"), "r"))
         menu.addItem(.separator())
         menu.addItem(item("Page Setup…", NSSelectorFromString("runPageLayout:"), "p", [.command, .shift]))
