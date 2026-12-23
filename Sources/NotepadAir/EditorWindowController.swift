@@ -35,7 +35,17 @@ final class PlainTextView: NSTextView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = droppedFileURLs(sender)
-        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        guard !urls.isEmpty else {
+            // Text dragged within this note moves as usual; from anywhere else
+            // it gets the same cleaning as a paste.
+            guard sender.draggingSource as? NSTextView !== self,
+                  let text = sender.draggingPasteboard.string(forType: .string) else {
+                return super.performDragOperation(sender)
+            }
+            let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            insertText(TextScrubber.scrubInvisibles(text), replacementRange: NSRange(location: index, length: 0))
+            return true
+        }
         for url in urls {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
         }
@@ -50,6 +60,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
     private let locationButton = NSButton(title: "", target: nil, action: nil)
     private var scrollView: NSScrollView!
     private var wordWrap = Prefs.wordWrap
+    private var statusPending = false
     private var noteDocument: Document? { document as? Document }
 
     convenience init(document: Document) {
@@ -62,6 +73,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         window.minSize = NSSize(width: 360, height: 220)
         window.toolbarStyle = .unifiedCompact
         window.tabbingMode = .preferred
+        // Come to the Space you're on when called up with the shortcut.
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
         window.tabbingIdentifier = "NotepadAirDocument"
         // Scratch notes are restored by Document.restoreScratchNotes(), not
         // by AppKit state restoration — keep the two from double-opening.
@@ -155,6 +168,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         static let newNote = NSToolbarItem.Identifier("newNote")
         static let open = NSToolbarItem.Identifier("open")
         static let save = NSToolbarItem.Identifier("save")
+        static let allNotes = NSToolbarItem.Identifier("allNotes")
         static let notes = NSToolbarItem.Identifier("notes")
         static let reveal = NSToolbarItem.Identifier("reveal")
         static let find = NSToolbarItem.Identifier("find")
@@ -172,11 +186,11 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [ToolbarID.newNote, ToolbarID.open, ToolbarID.save, .flexibleSpace,
-         ToolbarID.notes, ToolbarID.reveal, ToolbarID.find]
+         ToolbarID.allNotes, ToolbarID.reveal, ToolbarID.find]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [ToolbarID.wrap, .space]
+        toolbarDefaultItemIdentifiers(toolbar) + [ToolbarID.notes, ToolbarID.wrap, .space]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
@@ -201,6 +215,12 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
             symbol = "square.and.arrow.down"
             item.target = self
             item.action = #selector(saveCurrentNote(_:))
+        case ToolbarID.allNotes:
+            item.label = "All Notes"
+            item.toolTip = "All Notes (⇧⌘O)"
+            symbol = "list.bullet"
+            item.target = NSApp.delegate
+            item.action = #selector(AppDelegate.showAllNotes(_:))
         case ToolbarID.notes:
             item.label = "Notes Folder"
             item.toolTip = "Open Notes Folder (~/Notes)"
@@ -367,43 +387,35 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     // MARK: - Status bar
 
+    /// Typing fires several change events per key, so counting is folded into one
+    /// pass. In a very large note it waits for a pause instead of slowing typing.
+    private func scheduleStatus() {
+        guard !statusPending else { return }
+        statusPending = true
+        let delay = (textView.textStorage?.length ?? 0) > 200_000 ? 0.3 : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.refreshStatus()
+        }
+    }
+
     func refreshStatus() {
-        let text = textView.string
+        statusPending = false
         let selection = textView.selectedRange()
-
-        let ns = text as NSString
-        var line = 1
-        var lineStart = 0
-        var index = 0
-        let caret = min(selection.location, ns.length)
-        while index < caret {
-            if ns.character(at: index) == 0x0A {  // \n
-                line += 1
-                lineStart = index + 1
-            }
-            index += 1
-        }
-        let column = caret - lineStart + 1
-
-        let words = text.split { $0.isWhitespace || $0.isNewline }.count
-        let chars = text.count
-
-        var parts = ["Ln \(line), Col \(column)", "\(words) words", "\(chars) chars"]
-        if selection.length > 0 {
-            parts.append("\(selection.length) selected")
-        }
-        statusLabel.stringValue = parts.joined(separator: "   ·   ")
+        let status = TextStatus(textView.textStorage?.mutableString ?? "", caret: selection.location)
+        var parts = ["Line \(status.line), column \(status.column)", "\(status.words) words", "\(status.characters) characters"]
+        if selection.length > 0 { parts.append("\(selection.length) selected") }
+        statusLabel.stringValue = parts.joined(separator: "     ")
     }
 
     // MARK: - NSTextViewDelegate
 
     func textDidChange(_ notification: Notification) {
-        (document as? Document)?.noteChanged(text: textView.string)
-        refreshStatus()
+        noteDocument?.noteChanged()
+        scheduleStatus()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        refreshStatus()
+        scheduleStatus()
     }
 
     // MARK: - Format actions (reached via responder chain)

@@ -31,14 +31,21 @@ Quick-save failures show an error and keep the note as a scratch note.
 
 ## Features
 
-- Native Mac toolbar: New, Open, Save, Notes Folder, Show in Finder, and Find.
-  View > Customize Toolbar adds Word Wrap or rearranges actions.
+- ⇧⌥N from any app brings your notes forward, and puts them away again. It
+  works while Notepad Air is running; turn on Open at Login in the app menu to
+  have it ready after a restart, with no window opening by itself.
+- All Notes (⇧⌘O): every scratch note and everything in `~/Notes`, newest first.
+  Type to search the text; accents don't matter, so `racun` finds `Račun`.
+- Native Mac toolbar: New, Open, Save, All Notes, Show in Finder, and Find.
+  View > Customize Toolbar adds Notes Folder and Word Wrap or rearranges actions.
 - Visible file location, native document icon, and an Edited subtitle for
   unsaved changes to real files.
 - Plain text only: rich pastes (RTF/HTML/Word) are stripped to characters
 - Watermark scrubbing: every paste drops invisible junk: zero-width
   spaces (the classic text watermark), BOMs, soft hyphens, bidi controls;
-  NBSP variants become plain spaces. ZWJ/ZWNJ are kept (emoji, scripts).
+  NBSP variants become plain spaces, every
+  line break becomes a normal one, and split accents from PDFs are rejoined.
+  Text dragged in from another app gets the same cleaning. ZWJ/ZWNJ are kept (emoji, scripts).
 - Clean Text (⇧⌘K): the scrub plus smart quotes/dashes/ellipses → ASCII
 - Tabs: windows merge into native tabs; View > Show Tab Bar reveals the tabs
 - Find & Replace: ⌘F / ⌥⌘F (native find bar)
@@ -77,11 +84,20 @@ SwiftPM executable (same scaffold as Snipper/talkty-mac), NSDocument-based:
 - `EditorWindowController.swift`: window + `PlainTextView` (paste-scrubbing,
   drop-to-open NSTextView) + status bar + per-note frame memory; `Prefs`
   holds app-wide font/wrap settings
+- `NotesIndex.swift` / `NotesPanel.swift`: the All Notes list and its search
+- `TextStatus.swift`: status bar counts in one pass
+- `HotKey.swift`: the ⇧⌥N shortcut
 - `TextScrubber.swift`: invisible-character scrub (paste) and typography
   normalization (Clean Text)
 
 AppKit state restoration is disabled (`ApplePersistenceIgnoreState`):
 scratch restore and frame memory are the app's own, deterministic mechanisms.
+
+## Version 1.3 (2026-12-23)
+
+Adds All Notes, the ⇧⌥N shortcut, Open at Login, `notepadair://new`, wider paste
+cleaning and original-encoding saves. Typing no longer copies the whole note on
+every key: about 5 ms per key in a 5 MB note. `./test.sh` runs 13 checks.
 
 ## Version 1.2 handoff
 
