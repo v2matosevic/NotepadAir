@@ -44,6 +44,10 @@ enum MenuBuilder {
         let menu = NSMenu()
         menu.addItem(item("About Notepad Air", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
         menu.addItem(.separator())
+        let login = item("Open at Login", #selector(AppDelegate.toggleOpenAtLogin(_:)))
+        login.target = NSApp.delegate
+        menu.addItem(login)
+        menu.addItem(.separator())
         menu.addItem(item("Hide Notepad Air", #selector(NSApplication.hide(_:)), "h"))
         menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
         menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
@@ -61,6 +65,10 @@ enum MenuBuilder {
         let recent = NSMenu(title: "Open Recent")
         recent.addItem(item("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:)), "", []))
         menu.addItem(submenu(recent, title: "Open Recent"))
+
+        let all = item("All Notes…", #selector(AppDelegate.showAllNotes(_:)), "o", [.command, .shift])
+        all.target = NSApp.delegate
+        menu.addItem(all)
 
         let notes = item("Open Notes Folder", #selector(AppDelegate.openNotesFolder(_:)))
         notes.target = NSApp.delegate

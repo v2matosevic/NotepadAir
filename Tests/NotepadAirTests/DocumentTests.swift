@@ -30,6 +30,11 @@ struct DocumentTests {
             ("Failed save preserves scratch backup", testFailedSave),
             ("Move updates displayed location", testMove),
             ("Opening and saving keeps the file encoding", testEncodingRoundTrip),
+            ("Paste keeps characters and drops all formatting", testPasteCleaning),
+            ("Status bar counts", testStatus),
+            ("All Notes lists, searches and opens notes", testNotesIndex),
+            ("Trashing an open scratch note doesn't bring it back", testDiscard),
+            ("Typing stays fast in a 5 MB note", testLargeNote),
         ]
         var failures = 0
         for (name, test) in tests {
@@ -230,6 +235,85 @@ struct DocumentTests {
         try doc.read(from: cp1250, ofType: "public.plain-text")
         doc.content += " \u{1F4DD}"
         try check(try doc.data(ofType: "public.plain-text") == Data(doc.content.utf8), "Unsupported characters must move the file to UTF-8")
+    }
+
+    private static func testPasteCleaning() async throws {
+        let messy = "a\u{200B}b\u{FEFF}\u{00AD}\u{FFFC} x\u{00A0}y\u{2003}z\r\none\rtwo\u{2028}three\nc\u{030C}\u{2060}"
+        try check(TextScrubber.scrubInvisibles(messy) == "ab x y z\none\ntwo\nthree\nč", "Hidden characters and look-alikes must go")
+        let family = "👨\u{200D}👩\u{200D}👧 „navodnici“ 5–10 €"
+        try check(TextScrubber.scrubInvisibles(family) == family, "Visible characters must stay")
+
+        // A styled paste through the real text view, from a private pasteboard's text.
+        let doc = makeNote("")
+        let scratch = try unwrap(doc.scratchURL)
+        defer { doc.close(); try? FileManager.default.removeItem(at: scratch) }
+        let view = try unwrap(doc.editorController?.textView)
+        let styled = NSAttributedString(string: "Naslov", attributes: [
+            .font: NSFont.boldSystemFont(ofSize: 40), .foregroundColor: NSColor.red, .backgroundColor: NSColor.yellow,
+            .link: "https://example.com"])
+        view.insertText(TextScrubber.scrubInvisibles(styled.string), replacementRange: view.selectedRange())
+        let attributes = try unwrap(view.textStorage).attributes(at: 0, effectiveRange: nil)
+        try check((attributes[.font] as? NSFont) == Prefs.font, "Pasted text must use the note's font")
+        try check(attributes[.link] == nil && attributes[.backgroundColor] == nil, "Pasted text must have no styling")
+    }
+
+    private static func testStatus() async throws {
+        let text = "Prvi red\nDrugi čaj 📝\n\nkraj" as NSString
+        let status = TextStatus(text, caret: text.range(of: "čaj").location)
+        try check(status.line == 2 && status.column == 7, "Caret position, got \(status)")
+        try check(status.words == 6 && status.characters == 27 - 1, "Counts, got \(status)")
+        try check(TextStatus("", caret: 0).line == 1 && TextStatus("", caret: 0).words == 0, "Empty note")
+        let long = String(repeating: "riječ\n", count: 10_000) as NSString
+        let end = TextStatus(long, caret: long.length)
+        try check(end.line == 10_001 && end.column == 1 && end.words == 10_000, "Counts across chunks, got \(end)")
+    }
+
+    private static func testNotesIndex() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let scratch = folder.appendingPathComponent("scratch"), notes = folder.appendingPathComponent("notes")
+        for url in [scratch, notes] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("\n  Račun za Đuru\n120 eura".utf8).write(to: scratch.appendingPathComponent("a.txt"))
+        try Data("Popis\nmlijeko".utf8).write(to: notes.appendingPathComponent("Popis.txt"))
+        try Data().write(to: scratch.appendingPathComponent("empty.txt"))
+        try Data([0xFF, 0xD8]).write(to: notes.appendingPathComponent("photo.jpg"))
+        let all = NotesIndex.load(scratch: scratch, notes: notes)
+        try check(all.count == 2, "Only real notes are listed, got \(all.map(\.title))")
+        let invoice = try unwrap(NotesIndex.search("racun duru", in: all).first)
+        try check(invoice.title == "Račun za Đuru" && invoice.preview == "120 eura" && invoice.isScratch, "Accents must not matter, got \(invoice)")
+        try check(NotesIndex.search("MLIJEKO", in: all).map(\.title) == ["Popis"], "Body text must be searched")
+        try check(NotesIndex.search("nema", in: all).isEmpty, "No false matches")
+    }
+
+    private static func testDiscard() async throws {
+        let doc = makeNote("Throw me away")
+        let scratch = try unwrap(doc.scratchURL)
+        doc.flushScratch()
+        doc.noteChanged()
+        try check(FileManager.default.fileExists(atPath: scratch.path), "Scratch must be on disk")
+        try FileManager.default.removeItem(at: scratch)
+        doc.closeDiscarding()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try check(!FileManager.default.fileExists(atPath: scratch.path), "Discarded note must stay gone")
+    }
+
+    private static func testLargeNote() async throws {
+        let doc = makeNote(String(repeating: "Ovo je red teksta s nekoliko riječi.\n", count: 135_000))
+        let scratch = try unwrap(doc.scratchURL)
+        defer { doc.closeDiscarding(); try? FileManager.default.removeItem(at: scratch) }
+        let view = try unwrap(doc.editorController?.textView)
+        view.setSelectedRange(NSRange(location: 1000, length: 0))
+        var times: [Double] = []
+        for _ in 0..<30 {
+            let start = CFAbsoluteTimeGetCurrent()
+            view.insertText("a", replacementRange: view.selectedRange())
+            times.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        }
+        let median = times.sorted()[15]
+        let countStart = CFAbsoluteTimeGetCurrent()
+        doc.editorController?.refreshStatus()
+        print(String(format: "      key %.2f ms, slowest %.2f ms, count %.1f ms", median, times.max()!, (CFAbsoluteTimeGetCurrent() - countStart) * 1000))
+        try check(median < 8, "A key press must fit in a screen frame, took \(median) ms")
     }
 
     private static func testMove() async throws {

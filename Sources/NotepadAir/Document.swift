@@ -53,20 +53,41 @@ final class Document: NSDocument {
 
         var opened = 0
         for url in notes {
-            guard let data = try? Data(contentsOf: url) else { continue }
-            if data.isEmpty {
+            if (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize == 0 {
                 try? fm.removeItem(at: url)
                 continue
             }
-            guard let doc = (try? NSDocumentController.shared.openUntitledDocumentAndDisplay(false)) as? Document else { continue }
-            doc.isScratch = true
-            doc.scratchURL = url
-            doc.content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-            doc.makeWindowControllers()
-            doc.showWindows()
-            opened += 1
+            if openScratch(at: url) { opened += 1 }
         }
         return opened
+    }
+
+    @discardableResult
+    static func openScratch(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let doc = (try? NSDocumentController.shared.openUntitledDocumentAndDisplay(false)) as? Document
+        else { return false }
+        doc.isScratch = true
+        doc.scratchURL = url
+        doc.content = String(decoding: data, as: UTF8.self)
+        doc.makeWindowControllers()
+        doc.showWindows()
+        return true
+    }
+
+    /// The open document for a note on disk, if there is one.
+    static func open(for url: URL) -> Document? {
+        NSDocumentController.shared.documents.lazy.compactMap { $0 as? Document }.first {
+            ($0.scratchURL ?? $0.fileURL)?.standardizedFileURL.path == url.standardizedFileURL.path
+        }
+    }
+
+    /// Close without writing a scratch note back, for a note going to the Trash.
+    func closeDiscarding() {
+        scratchSaveTimer?.invalidate()
+        isScratch = false
+        scratchURL = nil
+        close()
     }
 
     private static func mtime(_ url: URL) -> Date {
@@ -74,8 +95,7 @@ final class Document: NSDocument {
     }
 
     /// Called by the editor on every change.
-    func noteChanged(text: String) {
-        content = text
+    func noteChanged() {
         guard isScratch else { return }  // file-backed dirty state comes from the undo manager
         scratchSaveTimer?.invalidate()
         scratchSaveTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
@@ -108,7 +128,12 @@ final class Document: NSDocument {
     }
 
     var firstLineTitle: String {
-        let line = content
+        // Titles only need the top of the note; copying all of it on every key
+        // would slow down large ones.
+        let text = (editorController?.textView.textStorage?.mutableString).map {
+            $0.substring(to: min($0.length, 2000))
+        } ?? String(content.prefix(2000))
+        let line = text
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? ""

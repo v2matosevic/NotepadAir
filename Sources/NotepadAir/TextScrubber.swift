@@ -3,26 +3,17 @@ import Foundation
 enum TextScrubber {
 
     // Zero-width and directional characters that hitchhike in text copied
-    // from Word, the web, and AI tools — including deliberate zero-width
+    // from Word, the web, and AI tools, including deliberate zero-width
     // watermarking. ZWJ (U+200D) and ZWNJ (U+200C) are deliberately kept:
     // emoji sequences and several scripts legitimately need them.
-    private static let invisibles: Set<Character> = [
-        "\u{200B}",  // zero-width space — the classic watermark char
-        "\u{FEFF}",  // BOM / zero-width no-break space
-        "\u{00AD}",  // soft hyphen
-        "\u{2060}",  // word joiner
-        "\u{180E}",  // mongolian vowel separator
-        "\u{200E}", "\u{200F}",                          // LRM / RLM
-        "\u{202A}", "\u{202B}", "\u{202C}", "\u{202D}", "\u{202E}",  // bidi embedding
-        "\u{2066}", "\u{2067}", "\u{2068}", "\u{2069}",  // bidi isolates
-    ]
-
-    // Space look-alikes that break grep/code/CSV later.
-    private static let spaceLikes: Set<Character> = [
-        "\u{00A0}",  // no-break space
-        "\u{202F}",  // narrow no-break space
-        "\u{2007}",  // figure space
-    ]
+    // U+FFFC is the stand-in a rich document leaves where an image was.
+    private static func isInvisible(_ value: UInt32) -> Bool {
+        switch value {
+        case 0x200B, 0xFEFF, 0x00AD, 0x2060, 0x180E, 0xFFFC,
+             0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return true
+        default: return false
+        }
+    }
 
     // Typography → plain ASCII, for the explicit Clean Text command only
     // (pastes keep the author's punctuation; only invisibles are scrubbed).
@@ -33,16 +24,25 @@ enum TextScrubber {
         "\u{2026}": "...",
     ]
 
-    /// Applied automatically to every paste: removes invisible junk,
-    /// normalizes space look-alikes. Visible characters are untouched.
+    /// Applied automatically to everything pasted or dropped: removes invisible
+    /// junk, and brings space and line-break look-alikes and split accents
+    /// (PDFs store "č" as "c" plus a mark) down to one plain form.
     static func scrubInvisibles(_ text: String) -> String {
-        var out = ""
-        out.reserveCapacity(text.count)
-        for ch in text {
-            if invisibles.contains(ch) { continue }
-            out.append(spaceLikes.contains(ch) ? " " : ch)
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(text.unicodeScalars.count)
+        var previousWasReturn = false
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            defer { previousWasReturn = value == 0x0D }
+            if isInvisible(value) { continue }
+            switch value {
+            case 0x0A where previousWasReturn: continue
+            case 0x0D, 0x2028, 0x2029, 0x0085, 0x000B, 0x000C: out.append("\n")
+            case 0x00A0, 0x202F, 0x2000...0x200A, 0x205F, 0x3000: out.append(" ")
+            default: out.append(scalar)
+            }
         }
-        return out
+        return String(out).precomposedStringWithCanonicalMapping
     }
 
     /// Edit ▸ Clean Text: invisibles scrub plus smart quotes, dashes and
