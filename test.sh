@@ -9,6 +9,7 @@ swiftc -swift-version 5 \
   "$ROOT/Sources/NotepadAir/Document.swift" \
   "$ROOT/Sources/NotepadAir/EditorWindowController.swift" \
   "$ROOT/Sources/NotepadAir/MenuBuilder.swift" \
+  "$ROOT/Sources/NotepadAir/TextFileEncoding.swift" \
   "$ROOT/Sources/NotepadAir/TextScrubber.swift" \
   "$ROOT/Tests/NotepadAirTests/DocumentTests.swift" \
   -o "$TEST_ROOT/NativeTests"

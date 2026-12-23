@@ -70,8 +70,9 @@ SwiftPM executable (same scaffold as Snipper/talkty-mac), NSDocument-based:
 
 - `main.swift` / `AppDelegate.swift`: programmatic NSApplication, no nibs
 - `MenuBuilder.swift`: full main menu built in code
-- `Document.swift`: NSDocument subclass, UTF-8 plain text (lossy fallback
-  for legacy encodings), print support; scratch-note lifecycle (self-persist,
+- `TextFileEncoding.swift`: detects UTF-8, UTF-16 and Windows-1250 files and
+  saves them back in the same encoding
+- `Document.swift`: NSDocument subclass, plain text, print support; scratch-note lifecycle (self-persist,
   restore, ⌘S graduation to ~/Notes)
 - `EditorWindowController.swift`: window + `PlainTextView` (paste-scrubbing,
   drop-to-open NSTextView) + status bar + per-note frame memory; `Prefs`

@@ -3,6 +3,7 @@ import AppKit
 final class Document: NSDocument {
 
     var content = ""
+    private(set) var fileEncoding = TextFileEncoding.utf8
 
     // Scratch notes: untitled documents that silently persist to Application
     // Support and come back on relaunch — no save dialogs, ever. A scratch
@@ -174,13 +175,15 @@ final class Document: NSDocument {
         if let editor = editorController {
             content = editor.textView.string
         }
+        if let data = fileEncoding.encode(content) { return data }
+        // Text the original encoding can't hold (an emoji typed into a
+        // Windows-1250 file): move to UTF-8 rather than lose characters.
+        fileEncoding = .utf8
         return Data(content.utf8)
     }
 
     override func read(from data: Data, ofType typeName: String) throws {
-        // Strict UTF-8 first; lossy fallback so legacy files still open
-        // instead of throwing the user an error dialog.
-        content = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        (content, fileEncoding) = TextFileEncoding.decode(data)
         if let editor = editorController {
             editor.textView.string = content
             editor.refreshStatus()

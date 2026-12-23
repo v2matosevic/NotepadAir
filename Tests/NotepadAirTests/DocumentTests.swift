@@ -29,6 +29,7 @@ struct DocumentTests {
             ("File-backed edits require explicit save", testFileBackedSave),
             ("Failed save preserves scratch backup", testFailedSave),
             ("Move updates displayed location", testMove),
+            ("Opening and saving keeps the file encoding", testEncodingRoundTrip),
         ]
         var failures = 0
         for (name, test) in tests {
@@ -202,6 +203,33 @@ struct DocumentTests {
         }
         try check(!doc.isDocumentEdited, "Explicit save must clear edited state")
         try check(try String(contentsOf: target, encoding: .utf8) == "Initial text appended", "Explicit save must write edits to the same file")
+    }
+
+    private static func testEncodingRoundTrip() async throws {
+        let text = "Račun: čćžšđ ČĆŽŠĐ\r\nDrugi red"
+        let cp1250 = try unwrap(text.data(using: .windowsCP1250))
+        let fixtures: [(String, Data, String?)] = [
+            ("UTF-8", Data(text.utf8), text),
+            ("UTF-8 with mark", Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8), text),
+            ("Windows-1250", cp1250, text),
+            ("UTF-16 LE", Data([0xFF, 0xFE]) + (try unwrap(text.data(using: .utf16LittleEndian))), text),
+            ("UTF-16 BE", Data([0xFE, 0xFF]) + (try unwrap(text.data(using: .utf16BigEndian))), text),
+            ("Every byte", Data((0...255).map { UInt8($0) }), nil),
+            ("Empty", Data(), ""),
+        ]
+        for (name, bytes, expected) in fixtures {
+            let doc = Document()
+            try doc.read(from: bytes, ofType: "public.plain-text")
+            if let expected { try check(doc.content == expected, "\(name) must decode correctly") }
+            // Through a real text view, which is what a save reads from.
+            doc.addWindowController(EditorWindowController(document: doc))
+            defer { doc.close() }
+            try check(try doc.data(ofType: "public.plain-text") == bytes, "\(name) must save back byte for byte")
+        }
+        let doc = Document()
+        try doc.read(from: cp1250, ofType: "public.plain-text")
+        doc.content += " \u{1F4DD}"
+        try check(try doc.data(ofType: "public.plain-text") == Data(doc.content.utf8), "Unsupported characters must move the file to UTF-8")
     }
 
     private static func testMove() async throws {
