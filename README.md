@@ -57,6 +57,19 @@ Quick-save failures show an error and keep the note as a scratch note.
 - Per-note window frames: each note remembers its size and position
 - Print, Open Recent, and dark mode from AppKit
 
+## Install
+
+Needs macOS 13 or later. The download is for Apple silicon; on an Intel Mac,
+build from source.
+
+Get the latest zip from [Releases](https://github.com/v2matosevic/NotepadAir/releases),
+unzip it and move `NotepadAir.app` to `/Applications`. The app isn't notarized by
+Apple, so macOS blocks the first launch. To allow it, run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/NotepadAir.app
+```
+
 ## Build & run
 
 ```sh
@@ -73,7 +86,7 @@ write test notes into your own Notes folder. XCTest is not required.
 
 ## Architecture
 
-SwiftPM executable (same scaffold as Snipper/talkty-mac), NSDocument-based:
+SwiftPM executable, NSDocument-based:
 
 - `main.swift` / `AppDelegate.swift`: programmatic NSApplication, no nibs
 - `MenuBuilder.swift`: full main menu built in code
@@ -93,35 +106,8 @@ SwiftPM executable (same scaffold as Snipper/talkty-mac), NSDocument-based:
 AppKit state restoration is disabled (`ApplePersistenceIgnoreState`):
 scratch restore and frame memory are the app's own, deterministic mechanisms.
 
-## Version 1.3 (2026-12-23)
+Changes in each version are in [CHANGELOG.md](CHANGELOG.md).
 
-Adds All Notes, the ⇧⌥N shortcut, Open at Login, `notepadair://new`, wider paste
-cleaning and original-encoding saves. Typing no longer copies the whole note on
-every key: about 5 ms per key in a 5 MB note. `./test.sh` runs 13 checks.
+## License
 
-## Version 1.2 handoff
-
-Documented on 2026-10-03. Implementation commit: `c6f3206` (2026-10-01).
-
-The Mac interface now has a compact native toolbar, a clickable file path,
-Notes Folder and Show in Finder actions, and a visible Edited state for
-unsaved changes to real files. Quick-save failures show an error. The save
-model remains the same: new notes save to `~/Notes`, and existing files save
-back to their current location.
-
-Verification completed on 2026-10-01:
-
-- All seven checks in `./test.sh` passed: scratch destination, toolbar save
-  routing and Unicode text, duplicate filenames, Save As, typing and explicit
-  file-backed saves, failed-save backup retention, and moved-file locations.
-- Actual AppKit windows were rendered offscreen at 760 and 360 points in light
-  and dark mode, for scratch notes and saved files. The previews were inspected
-  without opening windows on the live desktop.
-- `./build.sh` produced `NotepadAir.app`, version 1.2, build 3. Its signature
-  passed `codesign --verify --deep --strict NotepadAir.app`, rechecked on
-  2026-10-03.
-
-The app bundle is built locally in this repository. No installer or downloadable
-binary release was created. This remains a Mac-only AppKit app. Live Finder
-interaction, native open/save dialogs, and toolbar customization were not
-automated; the passing checks cover document behavior and offscreen layout.
+[MIT](LICENSE)
